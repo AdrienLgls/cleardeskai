@@ -6,8 +6,8 @@ use std::time::Duration;
 
 const OLLAMA_URL: &str = "http://localhost:11434";
 const DEFAULT_MODEL: &str = "qwen3:4b";
-const CLAUDE_API_URL: &str = "https://api.anthropic.com/v1/messages";
-const CLAUDE_MODEL: &str = "claude-sonnet-4-6";
+const DEEPSEEK_API_URL: &str = "https://api.deepseek.com/chat/completions";
+const DEEPSEEK_MODEL: &str = "deepseek-chat";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Get the user-configured model or fall back to default
@@ -268,33 +268,44 @@ pub fn get_cloud_api_key() -> Option<String> {
         .filter(|k| !k.trim().is_empty())
 }
 
+/// OpenAI-compatible request (used for DeepSeek)
 #[derive(Serialize)]
-struct ClaudeRequest {
+struct OpenAiRequest {
     model: String,
     max_tokens: u32,
-    messages: Vec<ClaudeMessage>,
+    messages: Vec<OpenAiMessage>,
+    response_format: OpenAiResponseFormat,
 }
 
 #[derive(Serialize)]
-struct ClaudeMessage {
+struct OpenAiMessage {
     role: String,
     content: String,
 }
 
-#[derive(Deserialize)]
-struct ClaudeResponse {
-    content: Vec<ClaudeContentBlock>,
-}
-
-#[derive(Deserialize)]
-struct ClaudeContentBlock {
+#[derive(Serialize)]
+struct OpenAiResponseFormat {
     #[serde(rename = "type")]
-    block_type: String,
-    text: Option<String>,
+    format_type: String,
 }
 
-/// Classify files using the Claude API (cloud). Requires a valid API key.
-pub async fn classify_with_claude(files: &[FileInfo], base_folder: &str, api_key: &str) -> Result<Vec<Classification>, String> {
+#[derive(Deserialize)]
+struct OpenAiResponse {
+    choices: Vec<OpenAiChoice>,
+}
+
+#[derive(Deserialize)]
+struct OpenAiChoice {
+    message: OpenAiMessageOut,
+}
+
+#[derive(Deserialize)]
+struct OpenAiMessageOut {
+    content: String,
+}
+
+/// Classify files using DeepSeek API (cloud, OpenAI-compatible). Requires a valid API key.
+pub async fn classify_with_cloud_api(files: &[FileInfo], base_folder: &str, api_key: &str) -> Result<Vec<Classification>, String> {
     let client = Client::builder()
         .timeout(REQUEST_TIMEOUT)
         .build()
@@ -357,44 +368,46 @@ Respond ONLY with valid JSON, no markdown."#,
         files_list = files_desc.join("\n")
     );
 
-    let request = ClaudeRequest {
-        model: CLAUDE_MODEL.to_string(),
+    let request = OpenAiRequest {
+        model: DEEPSEEK_MODEL.to_string(),
         max_tokens: 4096,
-        messages: vec![ClaudeMessage {
+        messages: vec![OpenAiMessage {
             role: "user".to_string(),
             content: prompt,
         }],
+        response_format: OpenAiResponseFormat {
+            format_type: "json_object".to_string(),
+        },
     };
 
     let resp = client
-        .post(CLAUDE_API_URL)
-        .header("x-api-key", api_key)
-        .header("anthropic-version", "2023-06-01")
-        .header("content-type", "application/json")
+        .post(DEEPSEEK_API_URL)
+        .header("Authorization", format!("Bearer {}", api_key))
+        .header("Content-Type", "application/json")
         .json(&request)
         .send()
         .await
-        .map_err(|e| format!("Claude API request failed: {}", e))?;
+        .map_err(|e| format!("DeepSeek API request failed: {}", e))?;
 
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
-        return Err(format!("Claude API error {}: {}", status, &body[..body.len().min(300)]));
+        return Err(format!("DeepSeek API error {}: {}", status, &body[..body.len().min(300)]));
     }
 
-    let body: ClaudeResponse = resp
+    let body: OpenAiResponse = resp
         .json()
         .await
-        .map_err(|e| format!("Failed to parse Claude API response: {}", e))?;
+        .map_err(|e| format!("Failed to parse DeepSeek API response: {}", e))?;
 
-    let raw_json = body.content
+    let raw_json = body.choices
         .into_iter()
-        .find(|b| b.block_type == "text")
-        .and_then(|b| b.text)
-        .ok_or_else(|| "Claude API returned no text content".to_string())?;
+        .next()
+        .map(|c| c.message.content)
+        .ok_or_else(|| "DeepSeek API returned no choices".to_string())?;
 
     let ai_result: AiClassifications = serde_json::from_str(&raw_json)
-        .map_err(|e| format!("Failed to parse Claude JSON: {} - Response was: {}", e, &raw_json[..raw_json.len().min(500)]))?;
+        .map_err(|e| format!("Failed to parse DeepSeek JSON: {} - Response was: {}", e, &raw_json[..raw_json.len().min(500)]))?;
 
     let classifications: Vec<Classification> = files
         .iter()

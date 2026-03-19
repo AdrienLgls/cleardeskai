@@ -233,7 +233,7 @@ export function ScanView() {
         } else if (phase === "classifying") {
           setScanPhase(`Ollama classifying... ${processed}/${total} files`);
         } else if (phase === "classifying_claude") {
-          setScanPhase(`Claude AI classifying... ${processed}/${total} files`);
+          setScanPhase(`DeepSeek classifying... ${processed}/${total} files`);
         }
       }
     );

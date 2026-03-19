@@ -127,7 +127,7 @@ async fn classify_hybrid(
 
                 let result = if use_claude {
                     let key = cloud_api_key.as_deref().unwrap();
-                    ai::classify_with_claude(&chunk_files, base_folder, key).await
+                    ai::classify_with_cloud_api(&chunk_files, base_folder, key).await
                 } else {
                     ai::classify_batch_public(&chunk_files, base_folder).await
                 };
