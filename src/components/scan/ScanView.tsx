@@ -11,7 +11,8 @@ import { useToast } from "../toast/ToastProvider";
 import { FolderTreeView } from "./FolderTreeView";
 import { ScanProgressBar, type ScanStage } from "./ScanProgressBar";
 import { OrganizeStrategies, applyStrategyToAll, type Strategy } from "./OrganizeStrategies";
-import { LayoutList, Network } from "lucide-react";
+import { BeforeAfterView } from "./BeforeAfterView";
+import { LayoutList, Network, GitCompare } from "lucide-react";
 
 const categoryColors: Record<string, string> = {
   Documents: "#6C5CE7", Images: "#00B894", Videos: "#E17055",
@@ -92,7 +93,7 @@ export function ScanView() {
   const [lastOperationId, setLastOperationId] = useState<string | null>(null);
   const [undoing, setUndoing] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("confidence");
-  const [viewMode, setViewMode] = useState<"list" | "tree">("list");
+  const [viewMode, setViewMode] = useState<"list" | "tree" | "diff">("list");
   const [scanStage, setScanStage] = useState<ScanStage>("idle");
   const [stageProgress, setStageProgress] = useState(0);
   const [strategy, setStrategy] = useState<Strategy>("ai");
@@ -846,6 +847,17 @@ export function ScanView() {
               >
                 <Network size={13} />
               </button>
+              <button
+                onClick={() => setViewMode("diff")}
+                className="flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium transition-colors"
+                style={{
+                  background: viewMode === "diff" ? "var(--accent)" : "var(--bg-tertiary)",
+                  color: viewMode === "diff" ? "white" : "var(--text-secondary)",
+                }}
+                title="Before / After"
+              >
+                <GitCompare size={13} />
+              </button>
             </div>
             <h2 className="text-sm font-medium whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
               {approvedCount}/{scan.results.length} · {formatSize(approvedSize)}
@@ -886,6 +898,12 @@ export function ScanView() {
                   if (idx !== -1) toggleApproval(idx);
                 }}
               />
+            </div>
+          )}
+
+          {viewMode === "diff" && scan.selectedFolder && (
+            <div className="mb-6">
+              <BeforeAfterView results={displayResults} baseFolder={scan.selectedFolder} />
             </div>
           )}
 
