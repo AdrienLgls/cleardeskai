@@ -92,6 +92,7 @@ pub fn run() {
             settings::save_setting,
             settings::load_setting,
             settings::remove_setting,
+            settings::test_cloud_api,
             ai_status::list_ollama_models,
             ai_status::get_current_model,
             ai_status::install_ollama,

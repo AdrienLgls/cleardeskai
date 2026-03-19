@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Bot, Key, Eye, EyeOff, Save, Shield, Loader2, Trash2, ChevronDown, ScanSearch, RotateCcw, Info } from "lucide-react";
+import { Bot, Key, Eye, EyeOff, Save, Shield, Loader2, Trash2, ChevronDown, ScanSearch, RotateCcw, Info, CheckCircle2, XCircle, Zap } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppStore } from "../../stores/appStore";
 import { useToast } from "../toast/ToastProvider";
@@ -31,6 +31,9 @@ export function SettingsView() {
   const [savedScanExcludes, setSavedScanExcludes] = useState("");
   const [devFolder, setDevFolder] = useState("~/dev");
   const [bestPracticePaths, setBestPracticePaths] = useState(false);
+  const [testingApi, setTestingApi] = useState(false);
+  const [apiTestResult, setApiTestResult] = useState<"ok" | "fail" | null>(null);
+  const [apiTestMsg, setApiTestMsg] = useState("");
 
   useEffect(() => {
     // Load API key
@@ -111,6 +114,23 @@ export function SettingsView() {
     } catch (err) {
       toast("error", `Failed to save API key: ${err}`);
     }
+  }
+
+  async function handleTestApi() {
+    const key = apiKey.trim() || savedKey;
+    if (!key) return;
+    setTestingApi(true);
+    setApiTestResult(null);
+    setApiTestMsg("");
+    try {
+      const model = await invoke<string>("test_cloud_api", { apiKey: key });
+      setApiTestResult("ok");
+      setApiTestMsg(`Connected · ${model}`);
+    } catch (err) {
+      setApiTestResult("fail");
+      setApiTestMsg(String(err));
+    }
+    setTestingApi(false);
   }
 
   async function handleActivateLicense() {
@@ -483,7 +503,7 @@ export function SettingsView() {
             <input
               type={showKey ? "text" : "password"}
               value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
+              onChange={(e) => { setApiKey(e.target.value); setApiTestResult(null); setApiTestMsg(""); }}
               placeholder="sk-... or sk-ant-..."
               className="w-full px-4 py-2.5 rounded-lg text-sm border outline-none input-focus"
               style={{
@@ -509,7 +529,38 @@ export function SettingsView() {
             <Save size={14} />
             Save
           </button>
+          <button
+            onClick={handleTestApi}
+            disabled={testingApi || (!apiKey.trim() && !savedKey)}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium btn-press flex-shrink-0"
+            style={{
+              background: apiTestResult === "ok" ? "var(--success)" : apiTestResult === "fail" ? "var(--danger)" : "var(--bg-tertiary)",
+              color: apiTestResult ? "white" : "var(--text-secondary)",
+              opacity: testingApi || (!apiKey.trim() && !savedKey) ? 0.5 : 1,
+            }}
+            title="Send a test request to verify the API key works"
+          >
+            {testingApi ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : apiTestResult === "ok" ? (
+              <CheckCircle2 size={14} />
+            ) : apiTestResult === "fail" ? (
+              <XCircle size={14} />
+            ) : (
+              <Zap size={14} />
+            )}
+            Test
+          </button>
         </div>
+        {apiTestResult && (
+          <p
+            className="text-xs mt-2 flex items-center gap-1.5"
+            style={{ color: apiTestResult === "ok" ? "var(--success)" : "var(--danger)" }}
+          >
+            {apiTestResult === "ok" ? <CheckCircle2 size={11} /> : <XCircle size={11} />}
+            {apiTestMsg}
+          </p>
+        )}
       </section>
 
       {/* About & Data */}
