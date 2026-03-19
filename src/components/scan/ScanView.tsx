@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { FolderOpen, FolderGit2, Play, Check, X, ChevronRight, Loader2, ArrowRight, ChevronDown, Tag, Pencil, Download, Bot, Search, FileImage, FileVideo, FileAudio, FileCode, FileSpreadsheet, FileArchive, FileText, File, FileDown, Clock, RotateCcw, ArrowUpDown, Zap, Sparkles } from "lucide-react";
+import { FolderOpen, FolderGit2, Play, Check, X, ChevronRight, Loader2, ArrowRight, ChevronDown, Tag, Pencil, Download, Bot, Search, FileImage, FileVideo, FileAudio, FileCode, FileSpreadsheet, FileArchive, FileText, File, FileDown, Clock, RotateCcw, ArrowUpDown, Zap, Sparkles, HelpCircle } from "lucide-react";
+import { parseQuery, matchesQuery, SEARCH_OPERATORS_HELP } from "../../utils/searchParser";
 
 type SortKey = "name" | "confidence" | "size" | "category";
 import { invoke } from "@tauri-apps/api/core";
@@ -90,15 +91,17 @@ export function ScanView() {
   const [sortKey, setSortKey] = useState<SortKey>("confidence");
   const [recentFolders, setRecentFolders] = useState<[string, string, number][]>([]);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [showSearchHelp, setShowSearchHelp] = useState(false);
+
+  // Parse search query into structured operators + bare text
+  const parsedQuery = useMemo(() => parseQuery(searchFilter), [searchFilter]);
+  const hasOperators = parsedQuery.operators.length > 0;
 
   // Compute visible (filtered+sorted) result indices for keyboard nav
   const visibleIndices = useMemo(() => {
     return scan.results.map((r, i) => ({ r, i })).filter(({ r }) => {
       if (categoryFilter && r.category !== categoryFilter) return false;
-      if (searchFilter) {
-        const q = searchFilter.toLowerCase();
-        return r.file.name.toLowerCase().includes(q) || r.category.toLowerCase().includes(q) || r.proposedFolder.toLowerCase().includes(q);
-      }
+      if (searchFilter) return matchesQuery(r, parsedQuery);
       return true;
     }).sort((a, b) => {
       switch (sortKey) {
@@ -109,7 +112,7 @@ export function ScanView() {
         default: return 0;
       }
     }).map(({ i }) => i);
-  }, [scan.results, categoryFilter, searchFilter, sortKey]);
+  }, [scan.results, categoryFilter, searchFilter, parsedQuery, sortKey]);
 
   // Keyboard navigation for scan results
   const handleResultsKeyDown = useCallback((e: KeyboardEvent) => {
@@ -805,17 +808,29 @@ export function ScanView() {
           })()}
 
           {/* Search + Actions */}
-          <div className="flex items-center gap-3 mb-5">
+          <div className="flex items-center gap-3 mb-1.5">
             <div className="relative flex-1">
-              <Search size={14} className="absolute left-4 top-1/2 -translate-y-1/2" style={{ color: "var(--text-secondary)" }} />
+              <Search size={14} className="absolute left-4 top-1/2 -translate-y-1/2" style={{ color: hasOperators ? "var(--accent)" : "var(--text-secondary)" }} />
               <input
                 type="text"
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
-                placeholder="Filter files..."
-                className="w-full pl-10 pr-4 py-3 rounded-xl text-sm border outline-none input-focus"
-                style={{ background: "var(--bg-tertiary)", borderColor: "var(--border)", color: "var(--text-primary)" }}
+                placeholder='Filter... or try "category:Images ext:jpg"'
+                className="w-full pl-10 pr-9 py-3 rounded-xl text-sm border outline-none input-focus"
+                style={{
+                  background: "var(--bg-tertiary)",
+                  borderColor: hasOperators ? "var(--accent)" : "var(--border)",
+                  color: "var(--text-primary)",
+                }}
               />
+              <button
+                onClick={() => setShowSearchHelp((s) => !s)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 opacity-40 hover:opacity-80 transition-opacity"
+                style={{ color: showSearchHelp ? "var(--accent)" : "var(--text-secondary)" }}
+                title="Search operators"
+              >
+                <HelpCircle size={14} />
+              </button>
             </div>
             <div className="flex items-center gap-2">
               <ArrowUpDown size={12} style={{ color: "var(--text-secondary)" }} />
@@ -859,6 +874,59 @@ export function ScanView() {
               </button>
             </div>
           </div>
+
+          {/* Search help panel */}
+          {showSearchHelp && (
+            <div className="rounded-xl p-3 border mb-3 animate-fade-in" style={{ background: "var(--bg-secondary)", borderColor: "var(--border)" }}>
+              <p className="text-xs font-medium mb-2" style={{ color: "var(--text-primary)" }}>Search operators</p>
+              <div className="flex flex-wrap gap-2">
+                {SEARCH_OPERATORS_HELP.map(({ op, desc }) => (
+                  <button
+                    key={op}
+                    onClick={() => { setSearchFilter(op); setShowSearchHelp(false); }}
+                    className="flex items-center gap-1.5 text-xs px-2 py-1 rounded-lg transition-all hover:opacity-80"
+                    style={{ background: "var(--bg-tertiary)", border: "1px solid var(--border)" }}
+                    title={`Insert: ${op}`}
+                  >
+                    <code style={{ color: "var(--accent)" }}>{op}</code>
+                    <span style={{ color: "var(--text-secondary)" }}>— {desc}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Active operator chips */}
+          {hasOperators && (
+            <div className="flex items-center gap-2 mb-3 flex-wrap">
+              <span className="text-xs" style={{ color: "var(--text-secondary)" }}>Active:</span>
+              {parsedQuery.operators.map((op, idx) => (
+                <span
+                  key={idx}
+                  className="text-xs px-2 py-0.5 rounded-full font-medium"
+                  style={{ background: "var(--accent)", color: "white", opacity: 0.85 }}
+                >
+                  {op.type}
+                  {op.type === "category" && `:${op.value}`}
+                  {op.type === "ext" && `.${op.value}`}
+                  {op.type === "size" && `:${op.op}${op.bytes >= 1048576 ? `${(op.bytes / 1048576).toFixed(0)}MB` : `${(op.bytes / 1024).toFixed(0)}KB`}`}
+                  {op.type === "conf" && `:${op.op}${op.value}%`}
+                  {op.type === "approved" && `:${op.value ? "yes" : "no"}`}
+                  {op.type === "mod" && `:${op.period}`}
+                </span>
+              ))}
+              <button
+                onClick={() => setSearchFilter("")}
+                className="text-xs opacity-50 hover:opacity-80"
+                style={{ color: "var(--danger)" }}
+              >
+                Clear
+              </button>
+              <span className="text-xs ml-auto" style={{ color: "var(--text-secondary)" }}>
+                {visibleIndices.length} result{visibleIndices.length !== 1 ? "s" : ""}
+              </span>
+            </div>
+          )}
 
           <div className="space-y-3 mb-6 stagger-in">
             {visibleIndices.map((i, vi) => {
