@@ -8,6 +8,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../stores/appStore";
 import { useToast } from "../toast/ToastProvider";
+import { applyCustomRules, deserializeRules } from "../../utils/customRules";
 
 const categoryColors: Record<string, string> = {
   Documents: "#6C5CE7", Images: "#00B894", Videos: "#E17055",
@@ -250,10 +251,18 @@ export function ScanView() {
         const t = await invoke<string | null>("load_setting", { key: "confidence_threshold" });
         if (t) threshold = parseFloat(t);
       } catch { /* use default */ }
-      const classified = result.classifications.map((c: Classification) => ({
+      let classified = result.classifications.map((c: Classification) => ({
         ...c,
         approved: threshold > 0 ? c.confidence >= threshold : true,
       }));
+      // Apply user custom rules (override AI folder proposals)
+      try {
+        const rulesJson = await invoke<string | null>("load_setting", { key: "custom_rules" });
+        if (rulesJson && scan.selectedFolder) {
+          const rules = deserializeRules(rulesJson);
+          classified = applyCustomRules(classified, rules, scan.selectedFolder) as typeof classified;
+        }
+      } catch { /* rules optional */ }
       setScanResults(classified);
       finishScan();
       const rejected = classified.filter((c) => !c.approved).length;

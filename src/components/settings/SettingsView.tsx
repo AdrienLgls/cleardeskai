@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
-import { Bot, Key, Eye, EyeOff, Save, Shield, Loader2, Trash2, ChevronDown, ScanSearch, RotateCcw, Info } from "lucide-react";
+import { Bot, Key, Eye, EyeOff, Save, Shield, Loader2, Trash2, ChevronDown, ScanSearch, RotateCcw, Info, ListFilter, Plus, X, GripVertical } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppStore } from "../../stores/appStore";
 import { useToast } from "../toast/ToastProvider";
 import { WatchPanel } from "../watch/WatchPanel";
+import { type CustomRule, serializeRules, deserializeRules } from "../../utils/customRules";
 
 interface LicenseInfo {
   tier: string;
@@ -31,6 +32,9 @@ export function SettingsView() {
   const [savedScanExcludes, setSavedScanExcludes] = useState("");
   const [devFolder, setDevFolder] = useState("~/dev");
   const [bestPracticePaths, setBestPracticePaths] = useState(false);
+  const [customRules, setCustomRules] = useState<CustomRule[]>([]);
+  const [newRulePattern, setNewRulePattern] = useState("");
+  const [newRuleFolder, setNewRuleFolder] = useState("");
 
   useEffect(() => {
     // Load API key
@@ -65,6 +69,9 @@ export function SettingsView() {
     }).catch(() => {});
     invoke<string | null>("load_setting", { key: "best_practice_paths" }).then((val) => {
       if (val === "true") setBestPracticePaths(true);
+    }).catch(() => {});
+    invoke<string | null>("load_setting", { key: "custom_rules" }).then((val) => {
+      if (val) setCustomRules(deserializeRules(val));
     }).catch(() => {});
 
     // Check Ollama status and load models
@@ -158,6 +165,37 @@ export function SettingsView() {
     pro: "var(--success)",
     premium: "var(--accent)",
   };
+
+  async function saveCustomRules(rules: CustomRule[]) {
+    setCustomRules(rules);
+    try {
+      await invoke("save_setting", { key: "custom_rules", value: serializeRules(rules) });
+    } catch (err) {
+      toast("error", `Failed to save rules: ${err}`);
+    }
+  }
+
+  function addRule() {
+    if (!newRulePattern.trim() || !newRuleFolder.trim()) return;
+    const rule: CustomRule = {
+      id: crypto.randomUUID(),
+      pattern: newRulePattern.trim(),
+      folder: newRuleFolder.trim(),
+      enabled: true,
+    };
+    saveCustomRules([...customRules, rule]);
+    setNewRulePattern("");
+    setNewRuleFolder("");
+    toast("success", `Rule added: ${rule.pattern} → ${rule.folder}`);
+  }
+
+  function deleteRule(id: string) {
+    saveCustomRules(customRules.filter((r) => r.id !== id));
+  }
+
+  function toggleRule(id: string) {
+    saveCustomRules(customRules.map((r) => r.id === id ? { ...r, enabled: !r.enabled } : r));
+  }
 
   const keyChanged = apiKey !== savedKey;
 
@@ -476,7 +514,7 @@ export function SettingsView() {
           </h2>
         </div>
         <p className="text-sm mb-4" style={{ color: "var(--text-secondary)" }}>
-          Optionally use OpenAI or Claude for more powerful classification. Your API key stays local.
+          Optionally use DeepSeek (cloud) for smarter classification — cheap &amp; fast. Your API key stays local.
         </p>
         <div className="flex gap-2">
           <div className="relative flex-1">
@@ -510,6 +548,107 @@ export function SettingsView() {
             Save
           </button>
         </div>
+      </section>
+
+      {/* Custom Rules */}
+      <section
+        className="rounded-xl p-6 border mb-6 settings-section"
+        style={{ background: "var(--bg-secondary)", borderColor: "var(--border)" }}
+      >
+        <div className="flex items-center gap-2 mb-1">
+          <ListFilter size={18} style={{ color: "var(--accent)" }} />
+          <h2 className="font-semibold" style={{ color: "var(--text-primary)" }}>
+            Custom Rules
+          </h2>
+          {customRules.length > 0 && (
+            <span className="text-xs px-2 py-0.5 rounded-full" style={{ background: "var(--bg-tertiary)", color: "var(--text-secondary)" }}>
+              {customRules.filter(r => r.enabled).length}/{customRules.length} active
+            </span>
+          )}
+        </div>
+        <p className="text-xs mb-4" style={{ color: "var(--text-secondary)" }}>
+          Override AI decisions for specific file patterns. Matched files go straight to your chosen folder.
+        </p>
+
+        {/* Rule list */}
+        {customRules.length > 0 && (
+          <div className="space-y-2 mb-4">
+            {customRules.map((rule) => (
+              <div
+                key={rule.id}
+                className="flex items-center gap-3 px-3 py-2.5 rounded-lg"
+                style={{ background: "var(--bg-tertiary)", opacity: rule.enabled ? 1 : 0.5 }}
+              >
+                <GripVertical size={14} style={{ color: "var(--text-secondary)", opacity: 0.4, flexShrink: 0 }} />
+                <button
+                  onClick={() => toggleRule(rule.id)}
+                  className="flex-shrink-0 w-8 h-4 rounded-full transition-all relative"
+                  style={{ background: rule.enabled ? "var(--accent)" : "var(--border)" }}
+                  title={rule.enabled ? "Disable rule" : "Enable rule"}
+                >
+                  <span
+                    className="absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all"
+                    style={{ left: rule.enabled ? "calc(100% - 14px)" : "2px" }}
+                  />
+                </button>
+                <code className="text-xs font-mono flex-shrink-0" style={{ color: "var(--accent)", minWidth: 80 }}>
+                  {rule.pattern}
+                </code>
+                <span className="text-xs" style={{ color: "var(--text-secondary)" }}>→</span>
+                <span className="text-xs font-mono truncate flex-1" style={{ color: "var(--text-primary)" }}>
+                  {rule.folder}
+                </span>
+                <button
+                  onClick={() => deleteRule(rule.id)}
+                  className="flex-shrink-0 p-1 rounded opacity-40 hover:opacity-80 transition-opacity"
+                  style={{ color: "var(--danger)" }}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Add new rule */}
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={newRulePattern}
+            onChange={(e) => setNewRulePattern(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && addRule()}
+            placeholder="Pattern (e.g. Invoice*, *.pdf)"
+            className="flex-1 px-3 py-2 rounded-lg text-xs border outline-none input-focus font-mono"
+            style={{ background: "var(--bg-tertiary)", borderColor: "var(--border)", color: "var(--text-primary)" }}
+          />
+          <span className="text-xs flex-shrink-0" style={{ color: "var(--text-secondary)" }}>→</span>
+          <input
+            type="text"
+            value={newRuleFolder}
+            onChange={(e) => setNewRuleFolder(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && addRule()}
+            placeholder="Folder (e.g. Documents/Invoices)"
+            className="flex-1 px-3 py-2 rounded-lg text-xs border outline-none input-focus font-mono"
+            style={{ background: "var(--bg-tertiary)", borderColor: "var(--border)", color: "var(--text-primary)" }}
+          />
+          <button
+            onClick={addRule}
+            disabled={!newRulePattern.trim() || !newRuleFolder.trim()}
+            className="flex-shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium btn-press"
+            style={{
+              background: newRulePattern.trim() && newRuleFolder.trim() ? "var(--accent)" : "var(--bg-tertiary)",
+              color: newRulePattern.trim() && newRuleFolder.trim() ? "white" : "var(--text-secondary)",
+            }}
+          >
+            <Plus size={12} />
+            Add
+          </button>
+        </div>
+        {customRules.length === 0 && (
+          <p className="text-xs mt-3" style={{ color: "var(--text-secondary)", opacity: 0.6 }}>
+            Example: <code style={{ color: "var(--accent)" }}>Invoice*</code> → <code style={{ color: "var(--text-primary)" }}>Documents/Invoices</code>
+          </p>
+        )}
       </section>
 
       {/* About & Data */}
