@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { FolderOpen, FolderGit2, Play, Check, X, ChevronRight, Loader2, ArrowRight, ChevronDown, Tag, Pencil, Download, Bot, Search, FileImage, FileVideo, FileAudio, FileCode, FileSpreadsheet, FileArchive, FileText, File, FileDown, Clock, RotateCcw, ArrowUpDown, Zap, Sparkles } from "lucide-react";
+import { FolderOpen, FolderGit2, Play, Check, X, ChevronRight, Loader2, ArrowRight, ChevronDown, Tag, Pencil, Download, Bot, Search, FileImage, FileVideo, FileAudio, FileCode, FileSpreadsheet, FileArchive, FileText, File, FileDown, Clock, RotateCcw, ArrowUpDown, Zap, Sparkles, KeyRound } from "lucide-react";
 
 type SortKey = "name" | "confidence" | "size" | "category";
 import { invoke } from "@tauri-apps/api/core";
@@ -90,6 +90,7 @@ export function ScanView() {
   const [sortKey, setSortKey] = useState<SortKey>("confidence");
   const [recentFolders, setRecentFolders] = useState<[string, string, number][]>([]);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [hasCloudApiKey, setHasCloudApiKey] = useState<boolean | null>(null); // null = loading
 
   // Compute visible (filtered+sorted) result indices for keyboard nav
   const visibleIndices = useMemo(() => {
@@ -151,6 +152,9 @@ export function ScanView() {
     }).catch(() => {});
     invoke<string>("get_current_model").then(setCurrentModel).catch(() => {});
     invoke<[string, string, number][]>("get_recent_folders").then(setRecentFolders).catch(() => {});
+    invoke<string | null>("load_setting", { key: "cloud_api_key" })
+      .then((val) => setHasCloudApiKey(!!val))
+      .catch(() => setHasCloudApiKey(false));
 
     // Tauri native drag-and-drop — gives real filesystem paths
     const unlistenPromise = getCurrentWebview().onDragDropEvent((event) => {
@@ -452,6 +456,56 @@ export function ScanView() {
                 )}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* DeepSeek API Key Onboarding Banner */}
+      {hasCloudApiKey === false && (
+        <div
+          className="rounded-xl p-5 border mb-6 animate-fade-in"
+          style={{ background: "var(--bg-secondary)", borderColor: "#6C5CE755", borderLeftWidth: 3, borderLeftColor: "#6C5CE7" }}
+        >
+          <div className="flex items-start gap-3">
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5"
+              style={{ background: "#6C5CE722" }}
+            >
+              <Sparkles size={16} style={{ color: "#6C5CE7" }} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="font-semibold text-sm mb-1" style={{ color: "var(--text-primary)" }}>
+                Unlock AI-Powered Classification
+              </h3>
+              <p className="text-xs mb-3" style={{ color: "var(--text-secondary)" }}>
+                Add a <strong style={{ color: "var(--text-primary)" }}>DeepSeek API key</strong> for smart, context-aware organization — far better than local AI.
+                DeepSeek V3 costs ~$0.28/1M tokens, so 1000 files costs less than a cent.
+              </p>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => {
+                    // Navigate to settings via a custom event the App shell listens for
+                    window.dispatchEvent(new CustomEvent("navigate", { detail: "settings" }));
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium btn-press"
+                  style={{ background: "#6C5CE7", color: "white" }}
+                >
+                  <KeyRound size={12} />
+                  Add API Key
+                </button>
+                <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                  Settings → Cloud AI
+                </span>
+              </div>
+            </div>
+            <button
+              onClick={() => setHasCloudApiKey(null)}
+              className="flex-shrink-0 p-1 rounded opacity-40 hover:opacity-70 transition-opacity"
+              style={{ color: "var(--text-secondary)" }}
+              title="Dismiss"
+            >
+              <X size={13} />
+            </button>
           </div>
         </div>
       )}

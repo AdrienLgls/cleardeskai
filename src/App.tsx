@@ -98,6 +98,15 @@ function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
 
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const view = (e as CustomEvent<string>).detail as View;
+      if (views.includes(view)) setCurrentView(view);
+    };
+    window.addEventListener("navigate", handler);
+    return () => window.removeEventListener("navigate", handler);
+  }, [setCurrentView]);
+
   function handleOnboardingComplete() {
     localStorage.setItem("cleardeskai_onboarded", "true");
     setOnboarded(true);
