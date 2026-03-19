@@ -9,6 +9,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../stores/appStore";
 import { useToast } from "../toast/ToastProvider";
 import { FolderTreeView } from "./FolderTreeView";
+import { ScanProgressBar, type ScanStage } from "./ScanProgressBar";
 import { LayoutList, Network } from "lucide-react";
 
 const categoryColors: Record<string, string> = {
@@ -91,6 +92,8 @@ export function ScanView() {
   const [undoing, setUndoing] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("confidence");
   const [viewMode, setViewMode] = useState<"list" | "tree">("list");
+  const [scanStage, setScanStage] = useState<ScanStage>("idle");
+  const [stageProgress, setStageProgress] = useState(0);
   const [recentFolders, setRecentFolders] = useState<[string, string, number][]>([]);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
 
@@ -217,6 +220,8 @@ export function ScanView() {
     if (!scan.selectedFolder) return;
     startScan();
     setScanPhase("Scanning files...");
+    setScanStage("collecting");
+    setStageProgress(10);
 
     // Listen for progress events from backend
     const unlisten = await listen<{ phase: string; processed: number; total: number; ruleClassified: number; aiClassified: number }>(
@@ -225,18 +230,29 @@ export function ScanView() {
         const { phase, processed, total, ruleClassified, aiClassified } = event.payload;
         setScanProgress(processed, total);
         setScanStats({ ruleClassified, aiClassified });
+
         if (phase === "collecting") {
+          setScanStage("collecting");
+          setStageProgress(total > 0 ? Math.min(90, 30 + total / 10) : 50);
           setScanPhase(`Found ${total} files...`);
         } else if (phase === "rules_done") {
+          setScanStage("rules");
+          const pct = total > 0 ? Math.round((ruleClassified / total) * 100) : 100;
+          setStageProgress(pct);
           if (ruleClassified === total) {
-            setScanPhase(`All ${total} files classified by rules — no AI needed!`);
+            setScanPhase(`All ${total} files classified by rules`);
           } else {
-            setScanPhase(`${ruleClassified} files classified instantly, ${total - ruleClassified} need AI...`);
+            setScanPhase(`${ruleClassified}/${total} by rules · ${total - ruleClassified} need AI`);
           }
-        } else if (phase === "classifying") {
-          setScanPhase(`Ollama classifying... ${processed}/${total} files`);
-        } else if (phase === "classifying_claude") {
-          setScanPhase(`DeepSeek classifying... ${processed}/${total} files`);
+        } else if (phase === "classifying" || phase === "classifying_claude") {
+          setScanStage("ai");
+          const pct = total > 0 ? Math.round((processed / total) * 100) : 0;
+          setStageProgress(pct);
+          const engine = phase === "classifying_claude" ? "DeepSeek" : "Ollama";
+          setScanPhase(`${engine} classifying... ${processed}/${total}`);
+        } else if (phase === "done") {
+          setScanStage("done");
+          setStageProgress(100);
         }
       }
     );
@@ -247,6 +263,8 @@ export function ScanView() {
         { path: scan.selectedFolder }
       );
       setScanProgress(result.files, result.files);
+      setScanStage("done");
+      setStageProgress(100);
       // Apply confidence threshold from settings
       let threshold = 0;
       try {
@@ -274,6 +292,7 @@ export function ScanView() {
       toast("success", msg);
     } catch (err) {
       finishScan();
+      setScanStage("idle");
       const errStr = String(err);
       if (errStr.includes("timed out")) {
         toast("error", "AI classification timed out. Try scanning fewer files or check Ollama.");
@@ -545,63 +564,17 @@ export function ScanView() {
         </div>
       )}
 
-      {/* Scanning Progress */}
+      {/* Scanning Progress — staged bar */}
       {scan.scanning && (
-        <div
-          className="rounded-xl p-6 border mb-6 animate-fade-in"
-          style={{ background: "var(--bg-secondary)", borderColor: "var(--border)" }}
-        >
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="relative">
-                <Loader2 size={20} className="animate-spin" style={{ color: "var(--accent)" }} />
-                <div className="absolute inset-0 rounded-full animate-pulse-glow" />
-              </div>
-              <div>
-                <span className="font-medium" style={{ color: "var(--text-primary)" }}>
-                  {scanPhase || "Preparing scan..."}
-                </span>
-                {scan.totalFiles > 0 && (
-                  <div className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
-                    {scan.scannedFiles} of {scan.totalFiles} files processed
-                  </div>
-                )}
-              </div>
-            </div>
-            <span
-              className="text-2xl font-bold tabular-nums"
-              style={{ color: "var(--accent)" }}
-            >
-              {Math.round(scan.progress)}%
-            </span>
-          </div>
-          <div
-            className="w-full h-2.5 rounded-full overflow-hidden"
-            style={{ background: "var(--bg-tertiary)" }}
-          >
-            <div
-              className="h-full rounded-full transition-all duration-500 ease-out"
-              style={{ width: `${scan.progress}%`, background: "var(--accent)" }}
-            />
-          </div>
-          {scan.totalFiles > 0 && (
-            <div className="flex justify-between mt-2 text-xs" style={{ color: "var(--text-secondary)" }}>
-              <span>
-                {scanStats.ruleClassified > 0 && (
-                  <span style={{ color: "var(--success)" }}>{scanStats.ruleClassified} by rules</span>
-                )}
-                {scanStats.ruleClassified > 0 && scanStats.aiClassified > 0 && " · "}
-                {scanStats.aiClassified > 0 && (
-                  <span style={{ color: "var(--accent)" }}>{scanStats.aiClassified} by AI</span>
-                )}
-                {scanStats.ruleClassified === 0 && scanStats.aiClassified === 0 && (
-                  <span>{scan.scannedFiles === 0 ? "Collecting files..." : "Classifying..."}</span>
-                )}
-              </span>
-              <span>{scan.scannedFiles}/{scan.totalFiles}</span>
-            </div>
-          )}
-        </div>
+        <ScanProgressBar
+          stage={scanStage}
+          stageProgress={stageProgress}
+          label={scanPhase || "Preparing scan..."}
+          ruleCount={scanStats.ruleClassified}
+          aiCount={scanStats.aiClassified}
+          totalFiles={scan.totalFiles}
+          scannedFiles={scan.scannedFiles}
+        />
       )}
 
       {/* Skeleton Loaders during scan */}
