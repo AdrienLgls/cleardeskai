@@ -8,6 +8,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../stores/appStore";
 import { useToast } from "../toast/ToastProvider";
+import { ScanBlueprint } from "./ScanBlueprint";
 
 const categoryColors: Record<string, string> = {
   Documents: "#6C5CE7", Images: "#00B894", Videos: "#E17055",
@@ -90,6 +91,7 @@ export function ScanView() {
   const [sortKey, setSortKey] = useState<SortKey>("confidence");
   const [recentFolders, setRecentFolders] = useState<[string, string, number][]>([]);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [showBlueprint, setShowBlueprint] = useState(false);
 
   // Compute visible (filtered+sorted) result indices for keyboard nav
   const visibleIndices = useMemo(() => {
@@ -256,6 +258,7 @@ export function ScanView() {
       }));
       setScanResults(classified);
       finishScan();
+      setShowBlueprint(true);
       const rejected = classified.filter((c) => !c.approved).length;
       const ruleCount = scanStats.ruleClassified;
       const aiCount = scanStats.aiClassified;
@@ -675,7 +678,7 @@ export function ScanView() {
           )}
           <div className="flex items-center justify-center gap-3">
             <button
-              onClick={() => { resetScan(); setApplied(null); setAppliedSummary([]); setLastOperationId(null); }}
+              onClick={() => { resetScan(); setApplied(null); setAppliedSummary([]); setLastOperationId(null); setShowBlueprint(false); }}
               className="flex items-center gap-2 px-5 py-2.5 rounded-lg font-medium text-sm btn-press"
               style={{ background: "var(--accent)", color: "white" }}
             >
@@ -708,8 +711,19 @@ export function ScanView() {
         </div>
       )}
 
+      {/* Blueprint — shown immediately after scan, before normal results list */}
+      {applied === null && showBlueprint && scan.results.length > 0 && !scan.scanning && (
+        <ScanBlueprint
+          results={scan.results}
+          folderPath={scan.selectedFolder ?? ""}
+          applying={applying}
+          onReview={() => setShowBlueprint(false)}
+          onApplyAll={() => { setShowBlueprint(false); handleApply(); }}
+        />
+      )}
+
       {/* Results */}
-      {applied === null && scan.results.length > 0 && !scan.scanning && (
+      {applied === null && !showBlueprint && scan.results.length > 0 && !scan.scanning && (
         <>
           {/* Category Summary */}
           {(() => {
