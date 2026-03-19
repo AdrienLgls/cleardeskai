@@ -10,6 +10,7 @@ import { useAppStore } from "../../stores/appStore";
 import { useToast } from "../toast/ToastProvider";
 import { FolderTreeView } from "./FolderTreeView";
 import { ScanProgressBar, type ScanStage } from "./ScanProgressBar";
+import { OrganizeStrategies, applyStrategyToAll, type Strategy } from "./OrganizeStrategies";
 import { LayoutList, Network } from "lucide-react";
 
 const categoryColors: Record<string, string> = {
@@ -94,12 +95,19 @@ export function ScanView() {
   const [viewMode, setViewMode] = useState<"list" | "tree">("list");
   const [scanStage, setScanStage] = useState<ScanStage>("idle");
   const [stageProgress, setStageProgress] = useState(0);
+  const [strategy, setStrategy] = useState<Strategy>("ai");
   const [recentFolders, setRecentFolders] = useState<[string, string, number][]>([]);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
 
+  // Apply selected organization strategy to results (pure view transform, no mutation)
+  const displayResults = useMemo(() => {
+    if (!scan.selectedFolder || strategy === "ai") return scan.results;
+    return applyStrategyToAll(scan.results, strategy, scan.selectedFolder);
+  }, [scan.results, scan.selectedFolder, strategy]);
+
   // Compute visible (filtered+sorted) result indices for keyboard nav
   const visibleIndices = useMemo(() => {
-    return scan.results.map((r, i) => ({ r, i })).filter(({ r }) => {
+    return displayResults.map((r, i) => ({ r, i })).filter(({ r }) => {
       if (categoryFilter && r.category !== categoryFilter) return false;
       if (searchFilter) {
         const q = searchFilter.toLowerCase();
@@ -115,7 +123,7 @@ export function ScanView() {
         default: return 0;
       }
     }).map(({ i }) => i);
-  }, [scan.results, categoryFilter, searchFilter, sortKey]);
+  }, [displayResults, categoryFilter, searchFilter, sortKey]);
 
   // Keyboard navigation for scan results
   const handleResultsKeyDown = useCallback((e: KeyboardEvent) => {
@@ -314,7 +322,8 @@ export function ScanView() {
 
   async function handleApply() {
     setShowConfirm(false);
-    const approved = scan.results.filter((r) => r.approved);
+    // Use displayResults so the active strategy's folders are applied
+    const approved = displayResults.filter((r) => r.approved);
     if (approved.length === 0) return;
     setApplying(true);
     setApplyProgress({ processed: 0, total: approved.length, currentFile: "" });
@@ -687,13 +696,16 @@ export function ScanView() {
       {/* Results */}
       {applied === null && scan.results.length > 0 && !scan.scanning && (
         <>
+          {/* Organization strategy picker */}
+          <OrganizeStrategies strategy={strategy} onStrategyChange={setStrategy} />
+
           {/* Category Summary */}
           {(() => {
-            const cats = scan.results.reduce<Record<string, number>>((acc, r) => {
+            const cats = displayResults.reduce<Record<string, number>>((acc, r) => {
               acc[r.category] = (acc[r.category] || 0) + 1;
               return acc;
             }, {});
-            const total = scan.results.length;
+            const total = displayResults.length;
             const catColors = categoryColors;
             return (
               <div className="rounded-xl p-4 border mb-4 animate-fade-in" style={{ background: "var(--bg-secondary)", borderColor: "var(--border)" }}>
@@ -867,7 +879,7 @@ export function ScanView() {
           {viewMode === "tree" && scan.selectedFolder && (
             <div className="mb-6">
               <FolderTreeView
-                results={scan.results}
+                results={displayResults}
                 baseFolder={scan.selectedFolder}
                 onToggleApproval={(filePath) => {
                   const idx = scan.results.findIndex((r) => r.file.path === filePath);
@@ -879,7 +891,7 @@ export function ScanView() {
 
           {viewMode === "list" && <div className="space-y-3 mb-6 stagger-in">
             {visibleIndices.map((i, vi) => {
-              const r = scan.results[i];
+              const r = displayResults[i];
               const isFocused = focusedIndex === vi;
               return (
               <div
