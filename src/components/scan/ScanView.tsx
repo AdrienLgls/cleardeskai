@@ -8,6 +8,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../stores/appStore";
 import { useToast } from "../toast/ToastProvider";
+import { FolderTreeView } from "./FolderTreeView";
+import { LayoutList, Network } from "lucide-react";
 
 const categoryColors: Record<string, string> = {
   Documents: "#6C5CE7", Images: "#00B894", Videos: "#E17055",
@@ -88,6 +90,7 @@ export function ScanView() {
   const [lastOperationId, setLastOperationId] = useState<string | null>(null);
   const [undoing, setUndoing] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("confidence");
+  const [viewMode, setViewMode] = useState<"list" | "tree">("list");
   const [recentFolders, setRecentFolders] = useState<[string, string, number][]>([]);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
 
@@ -831,6 +834,34 @@ export function ScanView() {
                 <option value="category">Category</option>
               </select>
             </div>
+            {/* View mode toggle */}
+            <div
+              className="flex rounded-xl overflow-hidden border"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <button
+                onClick={() => setViewMode("list")}
+                className="flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium transition-colors"
+                style={{
+                  background: viewMode === "list" ? "var(--accent)" : "var(--bg-tertiary)",
+                  color: viewMode === "list" ? "white" : "var(--text-secondary)",
+                }}
+                title="List view"
+              >
+                <LayoutList size={13} />
+              </button>
+              <button
+                onClick={() => setViewMode("tree")}
+                className="flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium transition-colors"
+                style={{
+                  background: viewMode === "tree" ? "var(--accent)" : "var(--bg-tertiary)",
+                  color: viewMode === "tree" ? "white" : "var(--text-secondary)",
+                }}
+                title="Tree view"
+              >
+                <Network size={13} />
+              </button>
+            </div>
             <h2 className="text-sm font-medium whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
               {approvedCount}/{scan.results.length} · {formatSize(approvedSize)}
             </h2>
@@ -860,7 +891,20 @@ export function ScanView() {
             </div>
           </div>
 
-          <div className="space-y-3 mb-6 stagger-in">
+          {viewMode === "tree" && scan.selectedFolder && (
+            <div className="mb-6">
+              <FolderTreeView
+                results={scan.results}
+                baseFolder={scan.selectedFolder}
+                onToggleApproval={(filePath) => {
+                  const idx = scan.results.findIndex((r) => r.file.path === filePath);
+                  if (idx !== -1) toggleApproval(idx);
+                }}
+              />
+            </div>
+          )}
+
+          {viewMode === "list" && <div className="space-y-3 mb-6 stagger-in">
             {visibleIndices.map((i, vi) => {
               const r = scan.results[i];
               const isFocused = focusedIndex === vi;
@@ -994,7 +1038,7 @@ export function ScanView() {
                 )}
               </div>
             ); })}
-          </div>
+          </div>}
 
           {/* Apply progress bar */}
           {applying && applyProgress && (() => {
