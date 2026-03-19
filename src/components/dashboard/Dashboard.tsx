@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { FolderOpen, ScanSearch, Clock, Sparkles, Settings, FileText, RotateCcw, Bot, Eye, Zap } from "lucide-react";
+import { FolderOpen, ScanSearch, Clock, Sparkles, Settings, FileText, RotateCcw, Bot, Eye, Zap, KeyRound, CheckCircle2 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useAppStore } from "../../stores/appStore";
 
@@ -14,8 +14,26 @@ export function Dashboard({ onNavigate }: DashboardProps) {
   const [watchRunning, setWatchRunning] = useState(false);
   const [watchFolderCount, setWatchFolderCount] = useState(0);
   const [recentFolders, setRecentFolders] = useState<[string, string, number][]>([]);
+  const [hasCloudKey, setHasCloudKey] = useState(false);
 
   const recentOps = history.slice(0, 5);
+
+  // Compute category breakdown from all active operations
+  const categoryBreakdown = (() => {
+    const active = history.filter((op) => !op.undone);
+    const counts: Record<string, number> = {};
+    for (const op of active) {
+      for (const change of op.changes) {
+        // Infer category from destination path segment
+        const parts = change.destination.replace(/\\/g, "/").split("/");
+        const cat = parts.find((p, i) => i > 0 && p.length > 2 && p[0] === p[0].toUpperCase() && !/^\d/.test(p));
+        if (cat) counts[cat] = (counts[cat] ?? 0) + 1;
+      }
+    }
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  })();
+
+  const totalCatFiles = categoryBreakdown.reduce((s, [, n]) => s + n, 0);
 
   useEffect(() => {
     invoke<{ status: string }>("check_ollama_status").then((s) => {
@@ -26,6 +44,9 @@ export function Dashboard({ onNavigate }: DashboardProps) {
       setWatchFolderCount(folders.length);
     }).catch(() => {});
     invoke<[string, string, number][]>("get_recent_folders").then(setRecentFolders).catch(() => {});
+    invoke<string | null>("load_setting", { key: "cloud_api_key" })
+      .then((val) => setHasCloudKey(!!val?.trim()))
+      .catch(() => {});
   }, [setOllamaStatus]);
 
   return (
@@ -35,7 +56,7 @@ export function Dashboard({ onNavigate }: DashboardProps) {
           Welcome to ClearDeskAI
         </h1>
         <p style={{ color: "var(--text-secondary)" }}>
-          Your files, organized by AI — 100% private, 100% local.
+          {hasCloudKey ? "Powered by DeepSeek V3 — intelligent cloud classification." : "Your files, organized by AI — 100% private, 100% local."}
         </p>
       </div>
 
@@ -65,10 +86,18 @@ export function Dashboard({ onNavigate }: DashboardProps) {
           style={{ background: "var(--bg-secondary)", borderColor: "var(--border)", padding: "1rem 1.25rem" }}
           onClick={() => onNavigate("settings")}
         >
-          <Bot size={16} style={{ color: ollamaStatus === "running" ? "var(--success)" : ollamaStatus === "no_model" ? "var(--warning)" : "var(--danger)" }} />
+          {hasCloudKey ? (
+            <KeyRound size={16} style={{ color: "var(--success)" }} />
+          ) : (
+            <Bot size={16} style={{ color: ollamaStatus === "running" ? "var(--success)" : ollamaStatus === "no_model" ? "var(--warning)" : "var(--danger)" }} />
+          )}
           <span className="text-sm" style={{ color: "var(--text-secondary)" }}>AI Engine</span>
-          <span className="text-sm font-medium ml-auto" style={{ color: ollamaStatus === "running" ? "var(--success)" : "var(--danger)" }}>
-            {ollamaStatus === "running" ? "Ready" : ollamaStatus === "no_model" ? "No Model" : "Offline"}
+          <span className="text-sm font-medium ml-auto flex items-center gap-1.5" style={{ color: hasCloudKey ? "var(--success)" : ollamaStatus === "running" ? "var(--success)" : "var(--danger)" }}>
+            {hasCloudKey ? (
+              <><CheckCircle2 size={12} /> DeepSeek Ready</>
+            ) : ollamaStatus === "running" ? "Ollama Ready" : ollamaStatus === "no_model" ? "No Model" : (
+              <span style={{ color: "var(--warning)" }}>Configure AI →</span>
+            )}
           </span>
         </div>
         <div
@@ -131,6 +160,46 @@ export function Dashboard({ onNavigate }: DashboardProps) {
                 </button>
               );
             })}
+          </div>
+        </>
+      )}
+
+      {/* Category breakdown */}
+      {categoryBreakdown.length > 0 && (
+        <>
+          <h2 className="text-lg font-semibold mb-4" style={{ color: "var(--text-primary)" }}>
+            Files by Category
+          </h2>
+          <div
+            className="rounded-xl border p-5 mb-8"
+            style={{ background: "var(--bg-secondary)", borderColor: "var(--border)" }}
+          >
+            {/* Stacked bar */}
+            <div className="flex h-2 rounded-full overflow-hidden mb-4" style={{ background: "var(--bg-tertiary)" }}>
+              {categoryBreakdown.map(([cat, count], idx) => {
+                const colors = ["#6C5CE7","#00B894","#E17055","#FDCB6E","#0984E3","#FD79A8"];
+                return (
+                  <div
+                    key={cat}
+                    style={{ width: `${(count / totalCatFiles) * 100}%`, background: colors[idx % colors.length], transition: "width 0.6s ease" }}
+                  />
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap gap-3">
+              {categoryBreakdown.map(([cat, count], idx) => {
+                const colors = ["#6C5CE7","#00B894","#E17055","#FDCB6E","#0984E3","#FD79A8"];
+                const pct = Math.round((count / totalCatFiles) * 100);
+                return (
+                  <div key={cat} className="flex items-center gap-2">
+                    <div className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: colors[idx % colors.length] }} />
+                    <span className="text-xs" style={{ color: "var(--text-secondary)" }}>{cat}</span>
+                    <span className="text-xs font-semibold tabular-nums" style={{ color: "var(--text-primary)" }}>{count}</span>
+                    <span className="text-xs" style={{ color: "var(--text-secondary)", opacity: 0.6 }}>{pct}%</span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </>
       )}
