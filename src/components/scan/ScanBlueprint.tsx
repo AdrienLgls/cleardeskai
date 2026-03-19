@@ -1,17 +1,83 @@
 import { useState, useMemo } from "react";
 import {
   Folder, FolderOpen, File, ChevronRight, ChevronDown,
-  LayoutGrid, ArrowRight, Check, X, Sparkles, Info
+  LayoutGrid, ArrowRight, Check, X, Sparkles, Info,
+  Tag, Calendar, Brain,
 } from "lucide-react";
 import type { Classification } from "../../stores/appStore";
 
-interface Props {
-  results: Classification[];
-  onReview: () => void;
-  onApplyAll: () => void;
-  applying: boolean;
-  folderPath: string;
+// ─── Strategy types ───────────────────────────────────────────────────────────
+
+export type Strategy = "ai" | "type" | "date";
+
+interface StrategyConfig {
+  id: Strategy;
+  label: string;
+  description: string;
+  icon: React.ReactNode;
+  color: string;
 }
+
+const STRATEGIES: StrategyConfig[] = [
+  {
+    id: "ai",
+    label: "AI Smart",
+    description: "Context-aware: invoices, courses, projects",
+    icon: <Brain size={14} />,
+    color: "#6C5CE7",
+  },
+  {
+    id: "type",
+    label: "By Type",
+    description: "Documents / Images / Videos / Code…",
+    icon: <Tag size={14} />,
+    color: "#00B894",
+  },
+  {
+    id: "date",
+    label: "By Date",
+    description: "Year → Month → Category",
+    icon: <Calendar size={14} />,
+    color: "#0984E3",
+  },
+];
+
+const CATEGORY_FOLDERS: Record<string, string> = {
+  Documents: "Documents",
+  Images: "Images",
+  Videos: "Videos",
+  Music: "Music",
+  Code: "Code",
+  Archives: "Archives",
+  PDFs: "Documents/PDFs",
+  Invoices: "Documents/Invoices",
+  Screenshots: "Images/Screenshots",
+  Spreadsheets: "Documents/Spreadsheets",
+  Presentations: "Documents/Presentations",
+  Fonts: "Fonts",
+  Databases: "Databases",
+  Design: "Design",
+  Projects: "Projects",
+  Other: "Other",
+};
+
+function computeFolder(r: Classification, strategy: Strategy, baseFolder: string): string {
+  if (strategy === "ai") return r.proposedFolder;
+
+  if (strategy === "type") {
+    const sub = CATEGORY_FOLDERS[r.category] ?? r.category;
+    return `${baseFolder}/${sub}`;
+  }
+
+  // date
+  const date = new Date(r.file.modified);
+  const year = date.getFullYear();
+  const month = date.toLocaleString("en", { month: "long" });
+  const sub = CATEGORY_FOLDERS[r.category] ?? r.category;
+  return `${baseFolder}/${sub}/${year}/${month}`;
+}
+
+// ─── Tree types & helpers ─────────────────────────────────────────────────────
 
 interface FolderNode {
   name: string;
@@ -68,6 +134,8 @@ function countFolders(node: FolderNode): number {
     Object.values(node.children).reduce((s, c) => s + countFolders(c), 0);
 }
 
+// ─── Tree node component ──────────────────────────────────────────────────────
+
 interface TreeNodeProps {
   node: FolderNode;
   depth: number;
@@ -86,12 +154,10 @@ function TreeNode({ node, depth }: TreeNodeProps) {
         className="flex items-center gap-1.5 w-full text-left py-1 px-2 rounded transition-colors hover:bg-white/5"
         style={{ paddingLeft: `${depth * 16 + 8}px` }}
       >
-        {hasChildren || node.files.length > 0 ? (
-          hasChildren ? (
-            open ? <ChevronDown size={12} style={{ color: "var(--text-muted)" }} /> : <ChevronRight size={12} style={{ color: "var(--text-muted)" }} />
-          ) : (
-            <span style={{ width: 12 }} />
-          )
+        {hasChildren ? (
+          open
+            ? <ChevronDown size={12} style={{ color: "var(--text-muted)" }} />
+            : <ChevronRight size={12} style={{ color: "var(--text-muted)" }} />
         ) : (
           <span style={{ width: 12 }} />
         )}
@@ -139,7 +205,7 @@ function TreeNode({ node, depth }: TreeNodeProps) {
               <span className="text-xs truncate" style={{ color: "var(--text-secondary)" }} title={r.file.name}>
                 {r.file.name}
               </span>
-              <span className="ml-auto text-xs" style={{ color: categoryColor(r.category), flexShrink: 0 }}>
+              <span className="ml-auto text-xs flex-shrink-0" style={{ color: categoryColor(r.category) }}>
                 {r.category}
               </span>
             </div>
@@ -161,11 +227,35 @@ function TreeNode({ node, depth }: TreeNodeProps) {
   );
 }
 
-export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderPath }: Props) {
-  const tree = useMemo(() => buildTree(results), [results]);
+// ─── Main component ───────────────────────────────────────────────────────────
 
+interface Props {
+  results: Classification[];
+  onReview: () => void;
+  /** Called with strategy-overridden results so ScanView applies the right paths */
+  onApplyAll: (strategyResults: Classification[]) => void;
+  applying: boolean;
+  folderPath: string;
+}
+
+export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderPath }: Props) {
+  const [strategy, setStrategy] = useState<Strategy>("ai");
+
+  const pathParts = folderPath.split("/");
+  const folderName = pathParts[pathParts.length - 1] ?? folderPath;
+
+  /** Results with proposedFolder overridden by current strategy */
+  const activeResults = useMemo<Classification[]>(() => {
+    if (strategy === "ai") return results;
+    return results.map((r) => ({
+      ...r,
+      proposedFolder: computeFolder(r, strategy, folderPath),
+    }));
+  }, [results, strategy, folderPath]);
+
+  const tree = useMemo(() => buildTree(activeResults), [activeResults]);
   const totalSize = useMemo(() => results.reduce((s, r) => s + r.file.size, 0), [results]);
-  const approvedCount = results.filter((r) => r.approved).length;
+  const approvedCount = activeResults.filter((r) => r.approved).length;
   const totalFolders = useMemo(() => countFolders(tree), [tree]);
 
   const categoryBreakdown = useMemo(() => {
@@ -183,8 +273,7 @@ export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderP
     return Math.round(results.reduce((s, r) => s + r.confidence, 0) / results.length);
   }, [results]);
 
-    const pathParts = folderPath.split("/");
-  const folderName = pathParts[pathParts.length - 1] ?? folderPath;
+  const activeStrategyConfig = STRATEGIES.find((s) => s.id === strategy)!;
 
   return (
     <div className="animate-fade-in space-y-5">
@@ -208,7 +297,7 @@ export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderP
               {folderName}
             </h2>
             <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
-              Here's how your files could be organized
+              Choose a strategy, then apply or fine-tune
             </p>
           </div>
           <div
@@ -244,6 +333,53 @@ export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderP
         </div>
       </div>
 
+      {/* Strategy selector */}
+      <div
+        className="rounded-2xl p-4 border"
+        style={{ background: "var(--bg-secondary)", borderColor: "var(--border)" }}
+      >
+        <p className="text-xs font-medium mb-3" style={{ color: "var(--text-muted)" }}>
+          ORGANIZATION STRATEGY
+        </p>
+        <div className="flex gap-3">
+          {STRATEGIES.map((s) => {
+            const active = s.id === strategy;
+            return (
+              <button
+                key={s.id}
+                onClick={() => setStrategy(s.id)}
+                className="flex-1 flex flex-col gap-1.5 items-start p-4 rounded-xl border transition-all btn-press"
+                style={{
+                  background: active ? s.color + "18" : "var(--bg-tertiary)",
+                  borderColor: active ? s.color : "var(--border)",
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <span style={{ color: active ? s.color : "var(--text-muted)" }}>{s.icon}</span>
+                  <span
+                    className="text-sm font-semibold"
+                    style={{ color: active ? s.color : "var(--text-primary)" }}
+                  >
+                    {s.label}
+                  </span>
+                  {active && (
+                    <span
+                      className="ml-auto text-xs px-1.5 py-0.5 rounded font-medium"
+                      style={{ background: s.color, color: "#fff" }}
+                    >
+                      Active
+                    </span>
+                  )}
+                </div>
+                <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                  {s.description}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="grid grid-cols-5 gap-5">
         {/* Category breakdown */}
         <div
@@ -254,7 +390,6 @@ export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderP
             By category
           </h3>
 
-          {/* Stacked bar */}
           <div className="flex h-2.5 rounded-full overflow-hidden gap-px" style={{ background: "var(--bg-tertiary)" }}>
             {categoryBreakdown.map(([cat, { count }]) => (
               <div
@@ -267,7 +402,6 @@ export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderP
             ))}
           </div>
 
-          {/* Legend */}
           <div className="space-y-2 mt-1">
             {categoryBreakdown.map(([cat, { count, size }]) => (
               <div key={cat} className="flex items-center gap-2">
@@ -289,7 +423,7 @@ export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderP
           </div>
         </div>
 
-        {/* Folder tree */}
+        {/* Folder tree — updates with strategy */}
         <div
           className="col-span-3 rounded-2xl border overflow-hidden"
           style={{ background: "var(--bg-secondary)", borderColor: "var(--border)" }}
@@ -298,9 +432,9 @@ export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderP
             className="flex items-center gap-2 px-4 py-3 border-b"
             style={{ borderColor: "var(--border)" }}
           >
-            <LayoutGrid size={14} style={{ color: "var(--text-muted)" }} />
+            <LayoutGrid size={14} style={{ color: activeStrategyConfig.color }} />
             <span className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
-              Proposed folder structure
+              {activeStrategyConfig.label} — proposed structure
             </span>
             <span
               className="ml-auto flex items-center gap-1 text-xs"
@@ -321,16 +455,16 @@ export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderP
         </div>
       </div>
 
-      {/* Before → After path summary */}
+      {/* Before → After path summary — uses activeResults */}
       <div
         className="rounded-2xl p-4 border"
         style={{ background: "var(--bg-secondary)", borderColor: "var(--border)" }}
       >
         <h3 className="text-sm font-semibold mb-3" style={{ color: "var(--text-primary)" }}>
-          Preview — top moves
+          Preview — top moves ({activeStrategyConfig.label})
         </h3>
         <div className="space-y-1.5">
-          {results
+          {activeResults
             .filter((r) => r.approved)
             .slice(0, 6)
             .map((r) => (
@@ -342,13 +476,13 @@ export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderP
                 >
                   {(() => { const p = r.file.path.split("/"); return p[p.length - 2] ?? "~"; })()}/{r.file.name}
                 </span>
-                <ArrowRight size={11} style={{ color: "var(--accent)", flexShrink: 0 }} />
+                <ArrowRight size={11} style={{ color: activeStrategyConfig.color, flexShrink: 0 }} />
                 <span
                   className="truncate"
                   style={{ color: "var(--text-secondary)" }}
                   title={`${r.proposedFolder}/${r.proposedName ?? r.file.name}`}
                 >
-                  {r.proposedFolder.split("/").slice(-2).join("/")+"/"+( r.proposedName ?? r.file.name)}
+                  {r.proposedFolder.split("/").slice(-2).join("/")}/{r.proposedName ?? r.file.name}
                 </span>
                 <span
                   className="ml-auto flex-shrink-0 text-xs px-2 py-0.5 rounded-full"
@@ -358,9 +492,9 @@ export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderP
                 </span>
               </div>
             ))}
-          {results.filter((r) => r.approved).length > 6 && (
+          {activeResults.filter((r) => r.approved).length > 6 && (
             <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-              +{results.filter((r) => r.approved).length - 6} more approved moves…
+              +{activeResults.filter((r) => r.approved).length - 6} more approved moves…
             </p>
           )}
         </div>
@@ -369,17 +503,17 @@ export function ScanBlueprint({ results, onReview, onApplyAll, applying, folderP
       {/* Actions */}
       <div className="flex items-center gap-3">
         <button
-          onClick={onApplyAll}
+          onClick={() => onApplyAll(activeResults)}
           disabled={applying || approvedCount === 0}
           className="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm btn-press disabled:opacity-40"
-          style={{ background: "var(--accent)", color: "#fff" }}
+          style={{ background: activeStrategyConfig.color, color: "#fff" }}
         >
           {applying ? (
             <>Applying…</>
           ) : (
             <>
               <Check size={15} />
-              Apply {approvedCount} approved moves
+              Apply {approvedCount} moves · {activeStrategyConfig.label}
             </>
           )}
         </button>

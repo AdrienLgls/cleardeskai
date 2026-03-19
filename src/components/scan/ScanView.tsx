@@ -293,10 +293,7 @@ export function ScanView() {
     setShowConfirm(true);
   }
 
-  async function handleApply() {
-    setShowConfirm(false);
-    const approved = scan.results.filter((r) => r.approved);
-    if (approved.length === 0) return;
+  async function applyApproved(approved: import("../../stores/appStore").Classification[]) {
     setApplying(true);
     setApplyProgress({ processed: 0, total: approved.length, currentFile: "" });
 
@@ -320,7 +317,6 @@ export function ScanView() {
         changes: changes.map((c) => ({ ...c, newName: c.newName ?? undefined, changeType: c.changeType as "move" | "rename" | "move_and_rename" })),
         undone: false,
       });
-      // Build category summary for success screen
       const catMap = new Map<string, { count: number; size: number }>();
       for (const r of approved) {
         const existing = catMap.get(r.category) || { count: 0, size: 0 };
@@ -340,6 +336,13 @@ export function ScanView() {
     unlisten();
     setApplying(false);
     setApplyProgress(null);
+  }
+
+  async function handleApply() {
+    setShowConfirm(false);
+    const approved = scan.results.filter((r) => r.approved);
+    if (approved.length === 0) return;
+    await applyApproved(approved);
   }
 
   function exportCSV() {
@@ -718,7 +721,7 @@ export function ScanView() {
           folderPath={scan.selectedFolder ?? ""}
           applying={applying}
           onReview={() => setShowBlueprint(false)}
-          onApplyAll={() => { setShowBlueprint(false); handleApply(); }}
+          onApplyAll={(strategyResults) => applyApproved(strategyResults.filter((r) => r.approved))}
         />
       )}
 
