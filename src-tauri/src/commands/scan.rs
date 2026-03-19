@@ -91,20 +91,30 @@ async fn classify_hybrid(
         ai_classified: 0,
     });
 
-    // Phase 2: AI classification for remaining files (if any and Ollama is available)
+    // Phase 2: AI classification for remaining files (if any)
     if !needs_ai.is_empty() {
         let ai_files: Vec<&FileInfo> = needs_ai.iter().map(|(_, f)| f).collect();
+        let cloud_api_key = ai::get_cloud_api_key();
 
-        // Check if Ollama is available before attempting AI classification
-        let (status, _, _) = ai::check_status().await;
-        if status == "running" {
-            let batch_size = 8;
+        // Prefer Claude API when key is configured, fall back to Ollama
+        let use_claude = cloud_api_key.is_some();
+        let (ollama_status, _, _) = if use_claude {
+            ("skipped".to_string(), None, None)
+        } else {
+            ai::check_status().await
+        };
+
+        let ai_available = use_claude || ollama_status == "running";
+
+        if ai_available {
+            let batch_size = if use_claude { 20 } else { 8 };
             let ai_total = ai_files.len();
             let mut ai_processed = 0;
+            let phase_label = if use_claude { "classifying_claude" } else { "classifying" };
 
             for chunk_indices in (0..ai_files.len()).collect::<Vec<_>>().chunks(batch_size) {
                 let _ = tauri::Emitter::emit(app, "scan-progress", ScanProgress {
-                    phase: "classifying".to_string(),
+                    phase: phase_label.to_string(),
                     processed: rule_count + ai_processed,
                     total,
                     rule_classified: rule_count,
@@ -115,16 +125,22 @@ async fn classify_hybrid(
                     .map(|&i| ai_files[i].clone())
                     .collect();
 
-                match ai::classify_batch_public(&chunk_files, base_folder).await {
+                let result = if use_claude {
+                    let key = cloud_api_key.as_deref().unwrap();
+                    ai::classify_with_claude(&chunk_files, base_folder, key).await
+                } else {
+                    ai::classify_batch_public(&chunk_files, base_folder).await
+                };
+
+                match result {
                     Ok(batch_results) => {
-                        for (ci, result) in chunk_indices.iter().zip(batch_results) {
+                        for (ci, classification) in chunk_indices.iter().zip(batch_results) {
                             let original_idx = needs_ai[*ci].0;
-                            all_classifications.push((original_idx, result));
+                            all_classifications.push((original_idx, classification));
                         }
                         ai_processed += chunk_files.len();
                     }
                     Err(e) => {
-                        // AI failed — classify remaining as "Other" with low confidence
                         for &ci in chunk_indices {
                             let original_idx = needs_ai[ci].0;
                             let file = &needs_ai[ci].1;
@@ -150,7 +166,8 @@ async fn classify_hybrid(
                 ai_classified: ai_total,
             });
         } else {
-            // Ollama not available — classify remaining as "Other"
+            // No AI available — classify remaining as "Other"
+            let reason = "No rule matched and AI is not available. Install Ollama or add a Claude API key in Settings.";
             for (original_idx, file) in &needs_ai {
                 all_classifications.push((*original_idx, Classification {
                     file: file.clone(),
@@ -158,7 +175,7 @@ async fn classify_hybrid(
                     proposed_name: None,
                     confidence: 0.3,
                     category: "Other".to_string(),
-                    reasoning: "No rule matched and AI is not available. Install Ollama for better classification.".to_string(),
+                    reasoning: reason.to_string(),
                 }));
             }
 

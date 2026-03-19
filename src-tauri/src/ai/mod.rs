@@ -6,6 +6,8 @@ use std::time::Duration;
 
 const OLLAMA_URL: &str = "http://localhost:11434";
 const DEFAULT_MODEL: &str = "qwen3:4b";
+const CLAUDE_API_URL: &str = "https://api.anthropic.com/v1/messages";
+const CLAUDE_MODEL: &str = "claude-sonnet-4-6";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Get the user-configured model or fall back to default
@@ -242,6 +244,165 @@ Respond ONLY with valid JSON, no markdown."#,
                 ai.proposed_path.clone()
             } else {
                 // Fallback: build from category
+                format!("{}/{}", base_folder, ai.category)
+            };
+            Classification {
+                file: file.clone(),
+                proposed_folder: folder,
+                proposed_name: ai.suggested_name.clone(),
+                confidence: ai.confidence,
+                category: ai.category.clone(),
+                reasoning: ai.reasoning.clone(),
+            }
+        })
+        .collect();
+
+    Ok(classifications)
+}
+
+/// Returns the cloud API key if configured, None otherwise
+pub fn get_cloud_api_key() -> Option<String> {
+    db::get_setting("cloud_api_key")
+        .ok()
+        .flatten()
+        .filter(|k| !k.trim().is_empty())
+}
+
+#[derive(Serialize)]
+struct ClaudeRequest {
+    model: String,
+    max_tokens: u32,
+    messages: Vec<ClaudeMessage>,
+}
+
+#[derive(Serialize)]
+struct ClaudeMessage {
+    role: String,
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct ClaudeResponse {
+    content: Vec<ClaudeContentBlock>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeContentBlock {
+    #[serde(rename = "type")]
+    block_type: String,
+    text: Option<String>,
+}
+
+/// Classify files using the Claude API (cloud). Requires a valid API key.
+pub async fn classify_with_claude(files: &[FileInfo], base_folder: &str, api_key: &str) -> Result<Vec<Classification>, String> {
+    let client = Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
+
+    let files_desc: Vec<String> = files.iter().enumerate().map(|(i, f)| {
+        let preview = f.content_preview.as_deref().unwrap_or("(no preview)");
+        format!(
+            "{}. name=\"{}\" ext=\"{}\" size={}KB mime=\"{}\" preview=\"{}\"",
+            i + 1, f.name, f.extension, f.size / 1024, f.mime_type,
+            &preview[..preview.len().min(200)]
+        )
+    }).collect();
+
+    let prompt = format!(
+        r#"You are a smart file organization AI. Analyze each file's name, extension, MIME type, and content preview to classify it into a precise, contextual folder structure.
+
+Base folder: {base_folder}
+
+IMPORTANT: Don't just sort by file type — understand WHAT the file IS and propose a meaningful path.
+
+Examples of GOOD proposed_path values:
+- An invoice PDF → "{base_folder}/Documents/Invoices/2026/"
+- A resume → "{base_folder}/Documents/Career/CV/"
+- A school assignment with "INF349" in name → "{base_folder}/Documents/School/INF349/"
+- A vacation photo → "{base_folder}/Images/Trips/"
+- A tax document → "{base_folder}/Documents/Finance/Taxes/"
+- A pay slip → "{base_folder}/Documents/Work/Payslips/"
+- A medical prescription → "{base_folder}/Documents/Medical/"
+- An app installer → "{base_folder}/Archives/Installers/"
+- A boarding pass → "{base_folder}/Documents/Travel/"
+- A random PNG → "{base_folder}/Images/"
+
+For each file (in order), respond with JSON:
+{{
+  "files": [
+    {{
+      "category": "top-level category (Documents, Images, Videos, Music, Code, Archives, Spreadsheets, Presentations, Invoices, Screenshots, Other)",
+      "proposed_path": "full path from base folder with contextual subfolders — be specific!",
+      "suggested_name": "cleaner-filename.ext or null to keep original",
+      "confidence": 0.0 to 1.0,
+      "reasoning": "brief explanation of WHY this path was chosen"
+    }}
+  ]
+}}
+
+Rules:
+- proposed_path MUST start with "{base_folder}/"
+- Use contextual subfolders: Career, School, Finance, Medical, Travel, Work, Invoices, etc.
+- If you detect a course code (e.g. INF349, MAT101), use it as subfolder
+- If you detect a year or date in the filename, add a year subfolder
+- If unsure of context, fall back to category/extension grouping
+- suggested_name: only set if the original name is messy (e.g. "doc(1).pdf" → "document.pdf")
+
+Files:
+{files_list}
+
+Respond ONLY with valid JSON, no markdown."#,
+        base_folder = base_folder,
+        files_list = files_desc.join("\n")
+    );
+
+    let request = ClaudeRequest {
+        model: CLAUDE_MODEL.to_string(),
+        max_tokens: 4096,
+        messages: vec![ClaudeMessage {
+            role: "user".to_string(),
+            content: prompt,
+        }],
+    };
+
+    let resp = client
+        .post(CLAUDE_API_URL)
+        .header("x-api-key", api_key)
+        .header("anthropic-version", "2023-06-01")
+        .header("content-type", "application/json")
+        .json(&request)
+        .send()
+        .await
+        .map_err(|e| format!("Claude API request failed: {}", e))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Claude API error {}: {}", status, &body[..body.len().min(300)]));
+    }
+
+    let body: ClaudeResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse Claude API response: {}", e))?;
+
+    let raw_json = body.content
+        .into_iter()
+        .find(|b| b.block_type == "text")
+        .and_then(|b| b.text)
+        .ok_or_else(|| "Claude API returned no text content".to_string())?;
+
+    let ai_result: AiClassifications = serde_json::from_str(&raw_json)
+        .map_err(|e| format!("Failed to parse Claude JSON: {} - Response was: {}", e, &raw_json[..raw_json.len().min(500)]))?;
+
+    let classifications: Vec<Classification> = files
+        .iter()
+        .zip(ai_result.files.iter())
+        .map(|(file, ai)| {
+            let folder = if ai.proposed_path.starts_with(base_folder) {
+                ai.proposed_path.clone()
+            } else {
                 format!("{}/{}", base_folder, ai.category)
             };
             Classification {
