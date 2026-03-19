@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { FolderOpen, FolderGit2, Play, Check, X, ChevronRight, Loader2, ArrowRight, ChevronDown, Tag, Pencil, Download, Bot, Search, FileImage, FileVideo, FileAudio, FileCode, FileSpreadsheet, FileArchive, FileText, File, FileDown, Clock, RotateCcw, ArrowUpDown, Zap, Sparkles } from "lucide-react";
+import { FolderOpen, FolderGit2, Play, Check, X, ChevronRight, Loader2, ArrowRight, ChevronDown, Tag, Pencil, Download, Bot, Search, FileImage, FileVideo, FileAudio, FileCode, FileSpreadsheet, FileArchive, FileText, File, FileDown, Clock, RotateCcw, ArrowUpDown, Zap, Sparkles, AlertTriangle } from "lucide-react";
+import { detectConflicts } from "../../utils/conflicts";
 
 type SortKey = "name" | "confidence" | "size" | "category";
 import { invoke } from "@tauri-apps/api/core";
@@ -90,6 +91,12 @@ export function ScanView() {
   const [sortKey, setSortKey] = useState<SortKey>("confidence");
   const [recentFolders, setRecentFolders] = useState<[string, string, number][]>([]);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+
+  // Detect destination conflicts among approved files
+  const { groups: conflictGroups, conflictIndices } = useMemo(
+    () => detectConflicts(scan.results),
+    [scan.results]
+  );
 
   // Compute visible (filtered+sorted) result indices for keyboard nav
   const visibleIndices = useMemo(() => {
@@ -804,6 +811,22 @@ export function ScanView() {
             );
           })()}
 
+          {/* Destination conflict banner */}
+          {conflictGroups.length > 0 && (
+            <div className="rounded-xl p-3 border mb-4 animate-fade-in flex items-start gap-3" style={{ background: "#FDCB6E0A", borderColor: "#FDCB6E44" }}>
+              <AlertTriangle size={16} style={{ color: "#FDCB6E", flexShrink: 0, marginTop: 1 }} />
+              <div className="flex-1 min-w-0">
+                <span className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
+                  {conflictGroups.length} destination conflict{conflictGroups.length !== 1 ? "s" : ""} detected
+                </span>
+                <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                  {conflictIndices.size} files share the same target path. They will be auto-renamed on apply (e.g. <code style={{ color: "var(--text-primary)" }}>file (1).pdf</code>).
+                  Review and adjust their destinations if needed.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Search + Actions */}
           <div className="flex items-center gap-3 mb-5">
             <div className="relative flex-1">
@@ -907,6 +930,16 @@ export function ScanView() {
                         >
                           {Math.round(r.confidence * 100)}%
                         </span>
+                        {conflictIndices.has(i) && (
+                          <span
+                            className="text-xs px-2 py-0.5 rounded-full flex-shrink-0 font-medium flex items-center gap-1"
+                            style={{ background: "#FDCB6E22", color: "#FDCB6E", border: "1px solid #FDCB6E55" }}
+                            title="Another file targets the same destination — will be auto-renamed on apply"
+                          >
+                            <AlertTriangle size={9} />
+                            CONF
+                          </span>
+                        )}
                       </div>
                       {/* Source → Destination */}
                       <div className="flex items-center gap-2 text-xs font-mono">
