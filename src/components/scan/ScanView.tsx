@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { FolderOpen, FolderGit2, Play, Check, X, ChevronRight, Loader2, ArrowRight, ChevronDown, Tag, Pencil, Download, Bot, Search, FileImage, FileVideo, FileAudio, FileCode, FileSpreadsheet, FileArchive, FileText, File, FileDown, Clock, RotateCcw, ArrowUpDown, Zap, Sparkles } from "lucide-react";
+import { FolderOpen, FolderGit2, Play, Check, X, ChevronRight, Loader2, ArrowRight, ChevronDown, Tag, Pencil, Download, Bot, Search, FileImage, FileVideo, FileAudio, FileCode, FileSpreadsheet, FileArchive, FileText, File, FileDown, Clock, RotateCcw, ArrowUpDown, Zap, Sparkles, Copy } from "lucide-react";
+import { detectDuplicates } from "../../utils/duplicates";
 
 type SortKey = "name" | "confidence" | "size" | "category";
 import { invoke } from "@tauri-apps/api/core";
@@ -90,10 +91,19 @@ export function ScanView() {
   const [sortKey, setSortKey] = useState<SortKey>("confidence");
   const [recentFolders, setRecentFolders] = useState<[string, string, number][]>([]);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
+  const [dismissedDuplicateBanner, setDismissedDuplicateBanner] = useState(false);
+
+  // Detect duplicate files in scan results
+  const { groups: duplicateGroups, duplicateIndices } = useMemo(
+    () => detectDuplicates(scan.results),
+    [scan.results]
+  );
 
   // Compute visible (filtered+sorted) result indices for keyboard nav
   const visibleIndices = useMemo(() => {
-    return scan.results.map((r, i) => ({ r, i })).filter(({ r }) => {
+    return scan.results.map((r, i) => ({ r, i })).filter(({ r, i }) => {
+      if (showDuplicatesOnly && !duplicateIndices.has(i)) return false;
       if (categoryFilter && r.category !== categoryFilter) return false;
       if (searchFilter) {
         const q = searchFilter.toLowerCase();
@@ -109,7 +119,7 @@ export function ScanView() {
         default: return 0;
       }
     }).map(({ i }) => i);
-  }, [scan.results, categoryFilter, searchFilter, sortKey]);
+  }, [scan.results, categoryFilter, searchFilter, sortKey, showDuplicatesOnly, duplicateIndices]);
 
   // Keyboard navigation for scan results
   const handleResultsKeyDown = useCallback((e: KeyboardEvent) => {
@@ -214,6 +224,8 @@ export function ScanView() {
     if (!scan.selectedFolder) return;
     startScan();
     setScanPhase("Scanning files...");
+    setShowDuplicatesOnly(false);
+    setDismissedDuplicateBanner(false);
 
     // Listen for progress events from backend
     const unlisten = await listen<{ phase: string; processed: number; total: number; ruleClassified: number; aiClassified: number }>(
@@ -804,6 +816,39 @@ export function ScanView() {
             );
           })()}
 
+          {/* Duplicate detection banner */}
+          {duplicateGroups.length > 0 && !dismissedDuplicateBanner && (
+            <div className="rounded-xl p-3 border mb-4 animate-fade-in flex items-center gap-3" style={{ background: "#E170550A", borderColor: "#E1705533" }}>
+              <Copy size={16} style={{ color: "#E17055", flexShrink: 0 }} />
+              <div className="flex-1 min-w-0">
+                <span className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
+                  {duplicateIndices.size} potential duplicate{duplicateIndices.size !== 1 ? "s" : ""} detected
+                </span>
+                <span className="text-xs ml-2" style={{ color: "var(--text-secondary)" }}>
+                  ({duplicateGroups.filter(g => g.confidence === "high").length} high confidence · {duplicateGroups.filter(g => g.confidence === "possible").length} possible)
+                </span>
+              </div>
+              <button
+                onClick={() => setShowDuplicatesOnly(!showDuplicatesOnly)}
+                className="text-xs px-3 py-1.5 rounded-lg font-medium flex-shrink-0 transition-all"
+                style={{
+                  background: showDuplicatesOnly ? "#E17055" : "#E1705522",
+                  color: showDuplicatesOnly ? "white" : "#E17055",
+                  border: "1px solid #E1705544",
+                }}
+              >
+                {showDuplicatesOnly ? "Show all" : "Filter"}
+              </button>
+              <button
+                onClick={() => setDismissedDuplicateBanner(true)}
+                className="p-1 rounded opacity-40 hover:opacity-70 transition-opacity flex-shrink-0"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
+
           {/* Search + Actions */}
           <div className="flex items-center gap-3 mb-5">
             <div className="relative flex-1">
@@ -907,6 +952,16 @@ export function ScanView() {
                         >
                           {Math.round(r.confidence * 100)}%
                         </span>
+                        {duplicateIndices.has(i) && (
+                          <span
+                            className="text-xs px-2 py-0.5 rounded-full flex-shrink-0 font-medium flex items-center gap-1"
+                            style={{ background: "#E1705522", color: "#E17055", border: "1px solid #E1705544" }}
+                            title={duplicateGroups.find(g => g.indices.includes(i))?.confidence === "high" ? "Same filename and size found elsewhere — likely duplicate" : "Same filename found elsewhere — possible duplicate"}
+                          >
+                            <Copy size={9} />
+                            {duplicateGroups.find(g => g.indices.includes(i))?.confidence === "high" ? "DUP" : "DUP?"}
+                          </span>
+                        )}
                       </div>
                       {/* Source → Destination */}
                       <div className="flex items-center gap-2 text-xs font-mono">
