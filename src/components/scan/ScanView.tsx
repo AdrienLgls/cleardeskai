@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { FolderOpen, FolderGit2, Play, Check, X, ChevronRight, Loader2, ArrowRight, ChevronDown, Tag, Pencil, Download, Bot, Search, FileImage, FileVideo, FileAudio, FileCode, FileSpreadsheet, FileArchive, FileText, File, FileDown, Clock, RotateCcw, ArrowUpDown, Zap, Sparkles } from "lucide-react";
+import { FolderOpen, FolderGit2, Play, Check, X, ChevronRight, Loader2, ArrowRight, ChevronDown, Tag, Pencil, Download, Bot, Search, FileImage, FileVideo, FileAudio, FileCode, FileSpreadsheet, FileArchive, FileText, File, FileDown, Clock, RotateCcw, ArrowUpDown, Zap, Sparkles, ExternalLink } from "lucide-react";
 
 type SortKey = "name" | "confidence" | "size" | "category";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -48,6 +48,31 @@ function getFileIcon(extension: string, category?: string) {
 function extractProjectType(reasoning: string): string | null {
   const match = reasoning.match(/Part of (\S+) project/);
   return match ? match[1] : null;
+}
+
+const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "gif", "svg", "webp", "bmp", "ico", "avif", "tiff", "heic"]);
+const CODE_EXTS = new Set(["js", "ts", "tsx", "jsx", "py", "rs", "go", "java", "cpp", "c", "h", "css", "html", "json", "yaml", "yml", "toml", "sh", "bash", "zsh", "md", "txt", "xml", "sql", "graphql", "prisma", "env"]);
+
+function isImageFile(ext: string, mimeType: string): boolean {
+  return IMAGE_EXTS.has(ext.toLowerCase()) || mimeType.startsWith("image/");
+}
+
+function isTextFile(ext: string, mimeType: string): boolean {
+  return CODE_EXTS.has(ext.toLowerCase()) || mimeType.startsWith("text/");
+}
+
+function formatModified(iso: string): string {
+  try {
+    const d = new Date(iso);
+    const now = new Date();
+    const diffDays = Math.floor((now.getTime() - d.getTime()) / 86400000);
+    if (diffDays === 0) return "Today";
+    if (diffDays === 1) return "Yesterday";
+    if (diffDays < 7) return `${diffDays} days ago`;
+    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  } catch {
+    return iso;
+  }
 }
 
 export function ScanView() {
@@ -943,14 +968,67 @@ export function ScanView() {
                       <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
                         {r.file.size >= 1048576 ? `${(r.file.size / 1048576).toFixed(1)} MB` : `${(r.file.size / 1024).toFixed(0)} KB`}
                       </span>
+                      <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                        <Clock size={10} className="inline mr-1" />
+                        {formatModified(r.file.modified)}
+                      </span>
                       <span className="flex items-center gap-1 text-xs" style={{ color: r.reasoning.includes("rule") || r.reasoning.includes("extension") || r.reasoning.includes("MIME") || r.reasoning.includes("pattern") ? "var(--success)" : "var(--accent)" }}>
                         {r.reasoning.includes("rule") || r.reasoning.includes("extension") || r.reasoning.includes("MIME") || r.reasoning.includes("pattern") ? <Zap size={10} /> : <Sparkles size={10} />}
                         {r.reasoning.includes("rule") || r.reasoning.includes("extension") || r.reasoning.includes("MIME") || r.reasoning.includes("pattern") ? "Rule" : "AI"}
                       </span>
+                      <button
+                        onClick={() => {
+                          const parent = r.file.path.replace(/\\/g, "/").split("/").slice(0, -1).join("/");
+                          import("@tauri-apps/plugin-shell").then(({ open }) => open(parent)).catch(() => {});
+                        }}
+                        className="flex items-center gap-1 text-xs ml-auto opacity-50 hover:opacity-100 transition-opacity"
+                        style={{ color: "var(--text-secondary)" }}
+                        title="Open containing folder"
+                      >
+                        <ExternalLink size={10} />
+                        Open
+                      </button>
                     </div>
                     <p className="text-xs mt-1.5 mb-3" style={{ color: "var(--text-secondary)" }}>
                       {r.reasoning}
                     </p>
+
+                    {/* File content preview */}
+                    {isImageFile(r.file.extension, r.file.mimeType) && (
+                      <div className="mb-3 rounded-lg overflow-hidden" style={{ background: "var(--bg-tertiary)", maxHeight: 180 }}>
+                        <img
+                          src={convertFileSrc(r.file.path)}
+                          alt={r.file.name}
+                          className="w-full object-contain"
+                          style={{ maxHeight: 180 }}
+                          onError={(e) => {
+                            (e.target as HTMLImageElement).style.display = "none";
+                            (e.target as HTMLImageElement).nextElementSibling?.removeAttribute("hidden");
+                          }}
+                        />
+                        <div hidden className="flex items-center justify-center gap-2 py-6" style={{ color: "var(--text-secondary)" }}>
+                          <FileImage size={24} style={{ opacity: 0.4 }} />
+                          <span className="text-xs">Preview unavailable</span>
+                        </div>
+                      </div>
+                    )}
+                    {!isImageFile(r.file.extension, r.file.mimeType) && r.file.contentPreview && isTextFile(r.file.extension, r.file.mimeType) && (
+                      <div className="mb-3 rounded-lg overflow-hidden" style={{ background: "var(--bg-tertiary)" }}>
+                        <pre
+                          className="text-xs p-3 overflow-x-auto leading-relaxed"
+                          style={{
+                            color: "var(--text-secondary)",
+                            fontFamily: "var(--font-mono, 'JetBrains Mono', 'Fira Code', monospace)",
+                            maxHeight: 120,
+                            overflow: "auto",
+                            whiteSpace: "pre-wrap",
+                            wordBreak: "break-word",
+                          }}
+                        >
+                          {r.file.contentPreview.trim().slice(0, 400)}{r.file.contentPreview.length > 400 ? "\n…" : ""}
+                        </pre>
+                      </div>
+                    )}
                     {r.category === "Projects" && (() => {
                       const match = r.reasoning.match(/Part of (\S+) project '([^']+)'/);
                       if (!match) return null;
